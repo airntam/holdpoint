@@ -156,9 +156,9 @@
         <div class="summary" style="font-family:inherit">${esc(r.summary)}</div>
         <div class="meta">${esc(r.clientName)}${r.cwd ? ' · ' + esc(r.cwd) : ''} · <span class="left"></span></div>
         ${r.detail && r.detail.length > r.summary.length ? `<details><summary>Full reply</summary><pre>${esc(r.detail)}</pre></details>` : ''}
-        <div class="presets">${presets.map((p, i) => `<button data-p="${i}">${esc(p)}</button>`).join('')}</div>
-        <div class="free"><input class="freeText" placeholder="Or type a reply…" maxlength="500"><button class="send">Send</button></div>
-        <div class="btns"><button class="ghost dismiss">Done for now</button></div>
+        ${r.replies === false ? '' : `<div class="presets">${presets.map((p, i) => `<button data-p="${i}">${esc(p)}</button>`).join('')}</div>
+        <div class="free"><input class="freeText" placeholder="Or type a reply…" maxlength="500"><button class="send">Send</button></div>`}
+        <div class="btns"><button class="ghost dismiss">${r.replies === false ? 'Got it' : 'Done for now'}</button></div>
       </div>` : `
       <div class="card" data-id="${esc(r.id)}" data-exp="${r.expires}">
         <div class="tool">${agentName(r)} · ${esc(r.tool)}</div>
@@ -174,8 +174,10 @@
       if (card.classList.contains('stop')) {
         card.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => decide(id, 'reply', btns, presets[b.dataset.p])));
         const send = () => { const t = card.querySelector('.freeText').value.trim(); if (t) decide(id, 'reply', btns, t); };
-        card.querySelector('.send').onclick = send;
-        card.querySelector('.freeText').onkeydown = (e) => { if (e.key === 'Enter') send(); };
+        if (card.querySelector('.send')) {
+          card.querySelector('.send').onclick = send;
+          card.querySelector('.freeText').onkeydown = (e) => { if (e.key === 'Enter') send(); };
+        }
         card.querySelector('.dismiss').onclick = () => decide(id, 'dismiss', btns);
       } else {
         card.querySelector('.allow')?.addEventListener('click', () => decide(id, 'allow', btns));

@@ -79,9 +79,11 @@ Source is in `watch/`. A signed build for your relay is in `watch/bin/Holdpoint.
 
 Nothing changes at the desk. Flip **Away** on the phone page (later on the watch) and:
 - **Permission prompts** go to your wrist (approve / deny).
-- **"Finished" cards** appear when the agent stops. They show the last thing it said, plus your reply buttons (default: Continue, Run the tests, Commit and push, Summarise what you did; edit them on the phone page) or a typed reply. Your reply goes back as the agent's next instruction through the `Stop` hook. **Done for now** lets it stop.
+- **"Finished" cards** appear when the agent stops and show the last thing it said. By default a card is a notice: the turn ends at once and **Got it** clears the card.
+- **Replies** (`holdpoint replies on`, or `--wait-reply` on `pair`): the turn stays open and the card offers your reply buttons (default: Continue, Run the tests, Commit and push, Summarise what you did; edit them on the phone page) or a typed reply. Your reply goes back as the agent's next instruction through the `Stop` hook. **Done for now** lets it stop. `--reply-timeout <s>` sets how long it waits (default 900s).
 - Switch Away off and anything still waiting is handed back to the terminal straight away.
-- `--always` on `pair` routes prompts even when you're not away. `--no-stop` skips finished cards. `--reply-timeout <s>` sets how long a finished card waits (default 900s).
+- **Away only counts while your device is in reach.** The watch checks in at least every 5 minutes. If the relay hasn't heard from it for 12 minutes (say it lost its phone), the PC treats you as at the desk: prompts stay in the terminal and nothing waits on the wrist. `holdpoint status` shows when the device was last seen. A phone with ntfy push set up counts as in reach.
+- `--always` on `pair` routes prompts even when you're not away. `--no-stop` skips finished cards.
 
 ## Behaviour
 
@@ -104,7 +106,9 @@ Nothing changes at the desk. Flip **Away** on the phone page (later on the watch
 `WRANGLER=$(which wrangler) node --test test/worker.smoke.js` runs the Worker in Cloudflare's local emulator and drives it with the real CLI and hook (9 checks, including restart persistence, finished cards and away mode).
 
 
-`npm test` covers 64 end-to-end cases against a real relay and the real hook process: pairing, allow/deny, Claude + Codex install/uninstall, Codex `apply_patch` summaries, timeouts, locked commands, SIGTERM cancel (including a kill that arrives mid-request), relay down, unpair, persistence and ntfy privacy.
+`npm test` covers 71 end-to-end cases against a real relay and the real hook process: pairing, allow/deny, Claude + Codex install/uninstall, Codex `apply_patch` summaries, timeouts, locked commands, SIGTERM cancel (including a kill that arrives mid-request), relay down, unpair, persistence and ntfy privacy.
+
+Presence (`test/presence.test.js`) runs the relay with a 1.5s window: a device that stops checking in no longer counts as away, the hooks return at once, and once it checks in again prompts route to it. The steps to check this with a real watch are in [test/MANUAL.md](test/MANUAL.md).
 
 ## Not yet verified against the real tools
 

@@ -127,6 +127,8 @@ test('pairings survive a Worker restart (Durable Object storage)', async () => {
 });
 
 test('finished card + reply through the Worker', async () => {
+  const cfgFile = path.join(env.HOLDPOINT_HOME, 'config.json');
+  fs.writeFileSync(cfgFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')), stopWait: true }));
   const p = spawn(process.execPath, [CLI, 'hook-stop', '--agent', 'claude'], { env: { ...process.env, ...env } });
   let out = ''; p.stdout.on('data', (d) => (out += d));
   p.stdin.end(JSON.stringify({ cwd: '/w/proj', last_assistant_message: 'Build is green.' }));

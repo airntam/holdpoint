@@ -3,7 +3,8 @@
 //   holdpoint pair <code> --relay <url> [--agent claude|codex|both] [--name <machine>] [--timeout 120] [--on-timeout deny|prompt]
 //   holdpoint on | off | status | unpair
 //   holdpoint hook --agent <a>       (PermissionRequest hook: approve/deny from the wrist when away)
-//   holdpoint hook-stop --agent <a>  (Stop hook: "finished" card, reply goes back as the next instruction)
+//   holdpoint hook-stop --agent <a>  (Stop hook: "finished" card; with replies on, a reply goes back as the next instruction)
+//   holdpoint replies on|off         (whether finished cards hold the turn open for a reply from the wrist)
 'use strict';
 const fs = require('node:fs');
 const os = require('node:os');
@@ -255,6 +256,8 @@ function wrongSource(cfg, agent) {
 }
 
 // Only route to the wrist when the device is in away mode (or the user chose --always).
+// The relay only reports away while the device has checked in recently, so a watch that lost
+// its phone doesn't leave prompts waiting on a card nobody can see.
 async function shouldRoute(cfg) {
   if (cfg.always) return true;
   try { return !!(await api(cfg, 'GET', '/api/client/state')).away; } catch { return false; }
@@ -430,14 +433,20 @@ async function hookStop(agent = 'claude') {
   const cwd = normalise(ev).cwd;
   const timeoutSec = cfg.replyTimeoutSec || 900;
 
+  const card = { kind: 'stop', agent, tool: 'Finished', summary, detail: raw.replace(/\n{3,}/g, '\n\n').slice(0, 2000),
+    cwd: path.basename(cwd), timeoutSec };
+
+  // Default: the card is a notice. Send it and let the turn end now; nothing waits on the wrist.
+  if (!cfg.stopWait) {
+    try { await api(cfg, 'POST', '/api/client/requests', { ...card, replies: false }); } catch {}
+    return;
+  }
+
+  // Replies on (--wait-reply): hold the turn open so a reply from the wrist becomes the next instruction.
   let reqId, killed = false;
   const cancel = () => (reqId ? api(cfg, 'POST', `/api/client/requests/${reqId}/cancel`).catch(() => {}) : Promise.resolve());
   process.on('SIGTERM', async () => { killed = true; if (reqId) { await cancel(); process.exit(0); } });
-  try {
-    ({ id: reqId } = await api(cfg, 'POST', '/api/client/requests', {
-      kind: 'stop', agent, tool: 'Finished', summary, detail: raw.replace(/\n{3,}/g, '\n\n').slice(0, 2000),
-      cwd: path.basename(cwd), timeoutSec }));
-  } catch { return; }
+  try { ({ id: reqId } = await api(cfg, 'POST', '/api/client/requests', card)); } catch { return; }
   if (killed) { await cancel(); process.exit(0); }
 
   const deadline = Date.now() + (timeoutSec + 10) * 1000;
@@ -485,7 +494,7 @@ async function waitForClaim(relay, st) {
 function finishPair(res, o) {
   const next = { relay: o.relay, clientId: res.clientId, clientToken: res.clientToken, deviceId: res.deviceId,
     name: o.name, timeoutSec: o.timeoutSec, onTimeout: o.onTimeout, replyTimeoutSec: o.replyTimeoutSec,
-    always: o.always, stopCards: o.stopCards, agents: o.agents, viaPlugin: !!o.viaPlugin, enabled: true };
+    always: o.always, stopCards: o.stopCards, stopWait: !!o.stopWait, agents: o.agents, viaPlugin: !!o.viaPlugin, enabled: true };
   writeJson(CONFIG, next, 0o600);
   installHook(next);
   return next;
@@ -524,6 +533,7 @@ async function main() {
     const replyTimeoutSec = Math.min(Math.max(Number(a['reply-timeout']) || cfg?.replyTimeoutSec || 900, 30), 3600);
     const always = a.always === true || (a.always === undefined && !!cfg?.always);
     const stopCards = a['no-stop'] ? false : (cfg?.stopCards ?? true);
+    const stopWait = a['wait-reply'] === true || (a['wait-reply'] === undefined && !!cfg?.stopWait);
     const name = a.name || os.hostname();
     let agents = a.agent ? parseAgents(a.agent) : (cfg?.agents || detectAgents());
     if (!agents.length) agents = ['claude'];
@@ -542,7 +552,7 @@ async function main() {
       console.log(`\n  Pairing code:  ${pretty}\n`);
       console.log('  Enter it in Garmin Connect: your watch > Connect IQ apps > Holdpoint > Settings > Pairing code');
       console.log('  (or on the phone page under "Pair a machine").');
-      const opts = { relay, name, timeoutSec, onTimeout, replyTimeoutSec, always, stopCards, agents, viaPlugin: !!a.plugin };
+      const opts = { relay, name, timeoutSec, onTimeout, replyTimeoutSec, always, stopCards, stopWait, agents, viaPlugin: !!a.plugin };
       if (a.detach) {
         // Inside Claude Code: hand the waiting to a background process so the code shows now.
         fs.mkdirSync(HOME, { recursive: true });
@@ -557,7 +567,7 @@ async function main() {
       res = await waitForClaim(relay, st);
       if (!res) die('the code expired before it was entered. Run "holdpoint pair" again.');
     }
-    finishPair(res, { relay, name, timeoutSec, onTimeout, replyTimeoutSec, always, stopCards, agents, viaPlugin: !!a.plugin });
+    finishPair(res, { relay, name, timeoutSec, onTimeout, replyTimeoutSec, always, stopCards, stopWait, agents, viaPlugin: !!a.plugin });
     console.log(`Paired "${name}" with ${relay === DEFAULT_RELAY ? 'Holdpoint' : relay}.`);
     for (const ag of agents) console.log(ag === 'claude' && a.plugin
       ? 'Claude Code: using the Holdpoint plugin\'s hooks.'
@@ -586,6 +596,17 @@ async function main() {
     console.log(cfg.enabled ? 'Holdpoint on: prompts go to your device.' : 'Holdpoint off: prompts stay in the terminal.');
     return;
   }
+  // Whether a finished card holds the turn open for a reply from the wrist.
+  if (cmd === 'replies') {
+    const v = a._[1];
+    if (v !== 'on' && v !== 'off') die('usage: holdpoint replies on|off');
+    cfg.stopWait = v === 'on';
+    writeJson(CONFIG, cfg, 0o600);
+    console.log(cfg.stopWait
+      ? `Replies on: while you're away, a finished card waits up to ${cfg.replyTimeoutSec || 900}s for a reply from your wrist.`
+      : 'Replies off: finished cards are a notice only, and the turn ends at once.');
+    return;
+  }
   // Change which agents are hooked up without pairing again: `holdpoint agents claude,codex`
   if (cmd === 'agents') {
     const list = parseAgents(a._[1]);
@@ -601,8 +622,15 @@ async function main() {
   }
   if (cmd === 'status') {
     let reach = 'unreachable', away = '?';
-    try { await api(cfg, 'GET', '/healthz'); reach = 'ok'; away = (await api(cfg, 'GET', '/api/client/state')).away ? 'away' : 'at desk'; } catch {}
-    console.log(`${cfg.viaPlugin ? 'mode:       Claude Code plugin\n' : ''}machine:    ${cfg.name}\nrelay:      ${cfg.relay} (${reach})\nenabled:    ${cfg.enabled}\nrouting:    ${cfg.always ? 'always' : 'when away'} (device: ${away})\ntimeout:    ${cfg.timeoutSec}s, then ${cfg.onTimeout}; finished cards wait ${cfg.replyTimeoutSec || 900}s${cfg.stopCards === false ? ' (off)' : ''}\nagents:     ${cfg.agents.map((g) => g === 'claude' && cfg.viaPlugin ? 'Claude Code (plugin)' : `${AGENTS[g].label} (${AGENTS[g].file()})`).join(', ')}`);
+    try {
+      await api(cfg, 'GET', '/healthz'); reach = 'ok';
+      const st = await api(cfg, 'GET', '/api/client/state');
+      const ago = st.lastSeen ? `last seen ${Math.max(0, Math.round((Date.now() - st.lastSeen) / 60000))} min ago` : 'not seen yet';
+      away = st.away ? `away, ${ago}`
+        : st.awaySet ? `Away is on but the device is out of reach (${ago}), so prompts stay here`
+        : 'at desk';
+    } catch {}
+    console.log(`${cfg.viaPlugin ? 'mode:       Claude Code plugin\n' : ''}machine:    ${cfg.name}\nrelay:      ${cfg.relay} (${reach})\nenabled:    ${cfg.enabled}\nrouting:    ${cfg.always ? 'always' : 'when away'} (device: ${away})\ntimeout:    ${cfg.timeoutSec}s, then ${cfg.onTimeout}; finished cards ${cfg.stopCards === false ? 'off' : cfg.stopWait ? `wait ${cfg.replyTimeoutSec || 900}s for a reply` : 'are a notice only (holdpoint replies on to wait for one)'}\nagents:     ${cfg.agents.map((g) => g === 'claude' && cfg.viaPlugin ? 'Claude Code (plugin)' : `${AGENTS[g].label} (${AGENTS[g].file()})`).join(', ')}`);
     return;
   }
   if (cmd === 'unpair') {
@@ -612,7 +640,7 @@ async function main() {
     console.log('Unpaired and hook removed. (Remove the machine on your device too.)');
     return;
   }
-  console.log('usage: holdpoint pair <code> --relay <url> [--agent claude|codex|both] [--always] [--no-stop] [--reply-timeout 900] | agents claude,codex | on | off | status | unpair');
+  console.log('usage: holdpoint pair <code> --relay <url> [--agent claude|codex|both] [--always] [--no-stop] [--wait-reply] [--reply-timeout 900] | agents claude,codex | replies on|off | on | off | status | unpair');
 }
 
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(String(cmd()).startsWith('hook') ? 0 : 1); });

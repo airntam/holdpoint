@@ -1,6 +1,6 @@
 {
   "name": "holdpoint",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Approve Claude Code prompts and reply to finished turns from your Garmin watch or phone.",
   "author": {
     "name": "Kiorte Lab"

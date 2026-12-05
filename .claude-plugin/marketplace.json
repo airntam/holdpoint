@@ -8,7 +8,7 @@
       "name": "holdpoint",
       "source": "./",
       "description": "Approve prompts and reply to Claude from your Garmin watch.",
-      "version": "0.7.0"
+      "version": "0.8.0"
     }
   ],
   "description": "Holdpoint: approve prompts and reply to your coding agent from a Garmin watch."

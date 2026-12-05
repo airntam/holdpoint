@@ -68,7 +68,26 @@ test('at the desk: Stop hook exits at once, no card', async () => {
   assert.equal((await dev('GET', '/api/device/pending')).body.pending.length, 0);
 });
 
-test('away: finished card shows what Claude said, preset reply goes back as next instruction', async () => {
+test('away, replies off (default): card is sent, the turn ends at once, the card takes no reply', async () => {
+  await dev('POST', '/api/device/settings', { away: true });
+  const t0 = Date.now();
+  const out = await stopHook({ transcript_path: transcript }).done;
+  assert.equal(out, '');
+  assert.ok(Date.now() - t0 < 3000, 'Stop hook did not wait for a reply');
+  const p = await nextPending();
+  assert.equal(p.kind, 'stop');
+  assert.equal(p.replies, false);
+  assert.equal((await dev('POST', `/api/device/requests/${p.id}/decision`, { decision: 'reply', reply: 'Continue' })).status, 409);
+  assert.equal((await dev('POST', `/api/device/requests/${p.id}/decision`, { decision: 'dismiss' })).status, 200);
+  assert.equal((await dev('GET', '/api/device/pending')).body.pending.length, 0);
+});
+
+test('holdpoint replies on|off sets whether finished cards wait', async () => {
+  assert.match((await run(['replies', 'on'])).out, /Replies on/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(env.HOLDPOINT_HOME, 'config.json'), 'utf8')).stopWait, true);
+});
+
+test('away, replies on: finished card shows what Claude said, preset reply goes back as next instruction', async () => {
   await dev('POST', '/api/device/settings', { away: true });
   const h = stopHook({ transcript_path: transcript });
   const p = await nextPending();

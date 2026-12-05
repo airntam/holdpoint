@@ -323,12 +323,16 @@ class MainView extends WatchUi.View {
 
     function openActions(r as Dictionary) as Void {
         var isStop = "stop".equals(r["kind"]);
-        var menu = new WatchUi.Menu2({ :title => isStop ? "Reply" : "Answer" });
+        // A finished card the PC isn't waiting on (replies == false) can only be cleared.
+        var canReply = isStop && r["replies"] != false;
+        var menu = new WatchUi.Menu2({ :title => isStop ? (canReply ? "Reply" : "Finished") : "Answer" });
         if (isStop) {
-            for (var i = 0; i < presets.size(); i++) {
-                menu.addItem(new WatchUi.MenuItem(presets[i] as String, null, i, null));
+            if (canReply) {
+                for (var i = 0; i < presets.size(); i++) {
+                    menu.addItem(new WatchUi.MenuItem(presets[i] as String, null, i, null));
+                }
             }
-            menu.addItem(new WatchUi.MenuItem("Done for now", "Let it stop", :dismiss, null));
+            menu.addItem(new WatchUi.MenuItem(canReply ? "Done for now" : "Got it", canReply ? "Let it stop" : "Clear this card", :dismiss, null));
         } else {
             if (r["locked"] != true) {
                 menu.addItem(new WatchUi.MenuItem("Approve", null, :approve, null));

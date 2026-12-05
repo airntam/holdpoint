@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createRelay, ntfyNotifier } = require('./core');
 
-function startServer({ port = 0, dataFile = null, notify, host = '0.0.0.0' } = {}) {
+function startServer({ port = 0, dataFile = null, notify, host = '0.0.0.0', presenceWindowMs } = {}) {
   let initialState = null;
   if (dataFile && fs.existsSync(dataFile)) initialState = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
   const persist = (state) => {
@@ -15,7 +15,7 @@ function startServer({ port = 0, dataFile = null, notify, host = '0.0.0.0' } = {
     fs.writeFileSync(dataFile + '.tmp', JSON.stringify(state, null, 2));
     fs.renameSync(dataFile + '.tmp', dataFile);
   };
-  const relay = createRelay({ initialState, persist, notify });
+  const relay = createRelay({ initialState, persist, notify, ...(presenceWindowMs ? { presenceWindowMs } : {}) });
   const page = fs.readFileSync(path.join(__dirname, 'page.html'));
   const privacy = fs.readFileSync(path.join(__dirname, 'privacy.html'));
 

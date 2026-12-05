@@ -190,7 +190,7 @@ class ReaderView extends WatchUi.View {
 
         var ds = System.getDeviceSettings();
         var verb = ((ds has :isTouchScreen) && ds.isTouchScreen) ? "Tap" : "START";
-        var hint = isStop ? verb + " to reply" : (req["locked"] == true ? verb + " to deny" : verb + " to answer");
+        var hint = isStop ? (req["replies"] == false ? verb + " to clear" : verb + " to reply") : (req["locked"] == true ? verb + " to deny" : verb + " to answer");
         dc.setColor(accent, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, h * 0.86, Graphics.FONT_XTINY, hint, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
     }

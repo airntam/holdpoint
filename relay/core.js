@@ -9,6 +9,10 @@ const MAX_WAIT_S = 30;
 const MAX_PENDING_PER_DEVICE = 50;
 const DEFAULT_PRESETS = ['Continue', 'Run the tests', 'Commit and push', 'Summarise what you did'];
 const MAX_REPLY = 500;
+// A watch checks in at least every 5 minutes (its background service), and more often with the app open.
+// Not heard from in this long (say it lost its phone), Away no longer counts: prompts stay in the terminal.
+const PRESENCE_WINDOW_MS = 12 * 60 * 1000;
+const SEEN_SAVE_MS = 60 * 1000; // write lastSeen to storage at most this often per device
 
 const rand = (n = 32) => crypto.randomBytes(n).toString('base64url');
 const hash = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -16,7 +20,7 @@ const hash = (s) => crypto.createHash('sha256').update(s).digest('hex');
 // initialState / persist(state) let the host decide where state lives:
 // a JSON file (Node server) or Durable Object storage (Cloudflare Worker).
 function createRelay({ initialState = null, persist = () => {}, notify = async () => {}, now = () => Date.now(),
-  sweepTimer = true } = {}) {
+  sweepTimer = true, presenceWindowMs = PRESENCE_WINDOW_MS } = {}) {
   const state = { devices: {}, clients: {} }; // persisted
   const pairCodes = new Map(); // code -> { deviceId, expires }   (watch shows code, PC types it)
   const pcPairs = new Map();   // id -> { code, pollHash, name, expires, result }  (PC shows code, watch/phone claims it)
@@ -53,6 +57,20 @@ function createRelay({ initialState = null, persist = () => {}, notify = async (
     const rec = (kind === 'device' ? state.devices : state.clients)[id] || null;
     return persist(state, { kind, id, rec });
   };
+
+  // Every authenticated device call counts as a sign of life. Saved quietly (no version bump,
+  // so a long-polling watch isn't woken by its own check-in) and at most once a minute.
+  const seenSaved = new Map(); // deviceId -> lastSeen value last written
+  function touch(id, dev) {
+    dev.lastSeen = now();
+    if (dev.lastSeen - (seenSaved.get(id) || 0) < SEEN_SAVE_MS) return;
+    seenSaved.set(id, dev.lastSeen);
+    return persist(state, { kind: 'device', id, rec: dev });
+  }
+  const reachable = (dev) => !!dev.lastSeen && now() - dev.lastSeen < presenceWindowMs;
+  // Away only counts while the device can actually be reached. A phone with ntfy push is reachable
+  // through the push even with the page closed, so its Away stands as set.
+  const effectiveAway = (dev) => !!dev.away && (reachable(dev) || !!dev.ntfyTopic);
 
   function newPairCode(deviceId) {
     let code;
@@ -96,7 +114,8 @@ function createRelay({ initialState = null, persist = () => {}, notify = async (
 
   function publicReq(r) {
     return { id: r.id, kind: r.kind, agent: r.agent, tool: r.tool, summary: r.summary, detail: r.detail, cwd: r.cwd,
-      clientName: r.clientName, created: r.created, expires: r.expires, status: r.status, locked: r.locked };
+      clientName: r.clientName, created: r.created, expires: r.expires, status: r.status, locked: r.locked,
+      ...(r.kind === 'stop' ? { replies: r.replies } : {}) };
   }
 
   // Sweep: expire due requests and drop old ones. Node runs it on a timer;
@@ -141,6 +160,7 @@ function createRelay({ initialState = null, persist = () => {}, notify = async (
       const a = auth(req, 'device');
       if (!a) return err(401, 'bad device token');
       const dev = a.rec;
+      await touch(a.id, dev);
 
       if (m === 'GET' && p === '/api/device/me') {
         const clients = Object.entries(state.clients)
@@ -237,6 +257,7 @@ function createRelay({ initialState = null, persist = () => {}, notify = async (
         if (r.kind === 'stop') {
           if (b.decision === 'dismiss') settle(r, 'dismissed', a.id);
           else if (b.decision === 'reply') {
+            if (!r.replies) return err(409, 'this card takes no reply');
             const reply = str(b.reply, MAX_REPLY).trim();
             if (!reply) return err(400, 'reply is empty');
             settle(r, 'replied', a.id, reply);
@@ -314,7 +335,8 @@ function createRelay({ initialState = null, persist = () => {}, notify = async (
       const dev = state.devices[cli.deviceId];
       if (!dev) return err(410, 'paired device no longer exists');
 
-      if (m === 'GET' && p === '/api/client/state') return json({ away: !!dev.away });
+      if (m === 'GET' && p === '/api/client/state') return json({ away: effectiveAway(dev), awaySet: !!dev.away,
+        reachable: reachable(dev), lastSeen: dev.lastSeen || null });
 
       if (m === 'POST' && p === '/api/client/requests') {
         const b = await body(req);
@@ -326,6 +348,8 @@ function createRelay({ initialState = null, persist = () => {}, notify = async (
         const r = { id: 'req_' + rand(9), deviceId: cli.deviceId, clientId: a.id, clientName: cli.name,
           agent: ['claude', 'codex', 'copilot', 'antigravity'].includes(b.agent) ? b.agent : 'claude', tool: str(b.tool, 40), summary: str(b.summary, 120), detail: str(b.detail, 2000),
           cwd: str(b.cwd, 200), locked: kind === 'permission' && !!b.locked, kind,
+          // A finished card nobody is waiting on takes no reply, only "Done for now".
+          replies: kind === 'stop' && b.replies !== false,
           created: now(), expires: now() + timeout * 1000,
           status: 'pending' };
         requests.set(r.id, r);
